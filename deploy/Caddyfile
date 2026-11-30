@@ -151,7 +151,8 @@ www.{$DOMAIN} {
 		Cross-Origin-Opener-Policy "same-origin"
 		# Same policy as the game's own meta tag, plus frame-ancestors (only works as a header).
 		# connect-src needs https: and wss: for the public Kaspa resolvers and nodes.
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: wss:; img-src 'self' data:; style-src 'self'; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		# Fallback form like the main site: static files send no CSP of their own, so it always applies.
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: wss:; img-src 'self' data:; style-src 'self'; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		-Server
 	}
 
