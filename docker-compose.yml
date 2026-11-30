@@ -158,12 +158,16 @@ services:
       ACME_EMAIL: ${ACME_EMAIL}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:-}
       DOMAIN: ${DOMAIN}
+      # KasGames preview site (deploy/Caddyfile); kasgames.localhost unless set in .env
+      KASGAMES_HOST: ${KASGAMES_HOST:-kasgames.localhost}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # KasGames static build; keep it outside the release directory (see deploy/kasgames/README.md)
+      - ${KASGAMES_DIR:-./deploy/kasgames}:/srv/kasgames:ro
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/data/logs

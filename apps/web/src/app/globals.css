@@ -8584,6 +8584,39 @@ body:has(main.deck-main) {
 /* Wallet recommendations card sits between the "why it matters" grid
    and the final CTA. Plain bullet list rather than another grid keeps
    the page from feeling like a brochure. */
+/* KasGames teaser (preview, operator only for now) */
+.kasgames-teaser {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kasgames-teaser h2 {
+  margin: 0;
+}
+
+.kasgames-teaser p {
+  margin: 0;
+}
+
+.kasgames-teaser-badge {
+  align-self: flex-start;
+  border: 1px dashed var(--border, currentColor);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  opacity: 0.8;
+  padding: 2px 10px;
+}
+
+.kasgames-teaser-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kasgames-teaser-note {
+  font-size: 0.9rem;
+}
+
 .what-is-kaspa-wallet-list {
   list-style: disc;
   padding-left: 22px;

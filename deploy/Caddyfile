@@ -125,3 +125,39 @@ www.{$DOMAIN} {
 		header_up X-Forwarded-For {client_ip}
 	}
 }
+
+# KasGames (preview): Tug of War and a Shooting Gallery where every click is a
+# real Kaspa transaction. Static files on their own origin, so the game's
+# session-wallet keys never share browser storage with the main site. While it
+# is a preview it sits behind the operator password. The files live in
+# KASGAMES_DIR outside the release directory, so a release does not wipe them.
+# Without KASGAMES_HOST set, the block answers only on kasgames.localhost.
+{$KASGAMES_HOST} {
+	encode zstd gzip
+
+	basic_auth {
+		kaspa {$BASIC_AUTH_HASH}
+	}
+
+	root * /srv/kasgames
+	file_server
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		# Same policy as the game's own meta tag, plus frame-ancestors (only works as a header).
+		# connect-src needs https: and wss: for the public Kaspa resolvers and nodes.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: wss:; img-src 'self' data:; style-src 'self'; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Hashed build assets never change; everything else (index.html, manifest) is revalidated.
+	@kasgamesAssets path /assets/*
+	header @kasgamesAssets Cache-Control "public, max-age=31536000, immutable"
+	@kasgamesPages not path /assets/*
+	header @kasgamesPages Cache-Control "no-cache"
+}
