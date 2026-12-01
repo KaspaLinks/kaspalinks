@@ -65,6 +65,7 @@ describe("KasGames Mainnet reports", () => {
       expect(rankedRoundScore({ ...ranked, ranking: { name: "Other", nonce, counted: [0] } }, verified!)).toBeNull();
       expect(rankedRoundScore(ranked, { ...verified!, transactions: [] })).toBeNull();
       expect(rankedRoundScore(ranked, { ...verified!, commitment: null })).toBeNull();
+      expect(rankedRoundScore({ ...ranked, ranking: { name, nonce, counted: [] } }, verified!)).toMatchObject({ score: 0 });
     }
   });
 

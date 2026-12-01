@@ -7,6 +7,7 @@ const TRANSACTION_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 32 * 1024;
 const PUBLIC_STATS_TTL = 60_000;
 const MAX_RANKED_ROUND_SPAN_MS = 45_000;
+const LEADERBOARD_PAGE_SIZE = 20;
 const txId = z.string().regex(/^[a-f0-9]{64}$/);
 const commitmentHex = /^[a-f0-9]{32}$/;
 const playerName = z.string().max(64).regex(/^[\p{L}\p{N} _.-]+$/u)
@@ -22,7 +23,7 @@ export const RoundReportSchema = z.object({
   ranking: z.object({
     nonce: z.string().regex(commitmentHex),
     name: playerName,
-    counted: z.array(z.number().int().min(0).max(299)).min(1).max(300),
+    counted: z.array(z.number().int().min(0).max(299)).max(300),
   }).strict().optional(),
 }).strict().refine(
   ({ transactions }) => new Set(transactions.map(({ id }) => id)).size === transactions.length,
@@ -133,10 +134,11 @@ export function rankedRoundScore(report: RoundReport, verified: NonNullable<Retu
   const byId = new Map(verified.transactions.map((transaction) => [transaction.id, transaction]));
   const counted = ranking.counted.map((index) => byId.get(report.transactions[index]!.id));
   if (!counted.every((move): move is VerifiedTransaction => move !== undefined)) return null;
-  const times = counted.map((move) => move.acceptedAt);
+  const times = (counted.length ? counted : verified.transactions).map((move) => move.acceptedAt);
+  if (!times.length) return null;
   const playedAt = Math.max(...times);
   const score = counted.reduce((total, move) => total + move.points, 0);
-  if (score <= 0 || playedAt - Math.min(...times) > MAX_RANKED_ROUND_SPAN_MS) return null;
+  if (playedAt - Math.min(...times) > MAX_RANKED_ROUND_SPAN_MS) return null;
   return { playerName: ranking.name, score, playedAt: new Date(playedAt) };
 }
 
@@ -189,22 +191,30 @@ export async function recordKasGamesRound(report: RoundReport): Promise<boolean>
     (!report.ranking || report.ranking.counted.every((index) => found.has(ids[index]!)));
 }
 
-type LeaderboardEntry = { name: string; score: number; playedAt: Date };
+type LeaderboardRow = { name: string; score: number; playedAt: Date; total: number };
 
-export async function loadKasGamesLeaderboards() {
-  const top = (mode: RoundReport["mode"]) => prisma.$queryRaw<LeaderboardEntry[]>`
-    SELECT "playerName" AS name, "score", "playedAt"
+export async function loadKasGamesLeaderboard(mode: RoundReport["mode"], page: number) {
+  const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
+  const rows = await prisma.$queryRaw<LeaderboardRow[]>`
+    SELECT "playerName" AS name, "score", "playedAt", COUNT(*) OVER ()::integer AS total
     FROM (
-      SELECT DISTINCT ON ("sessionHash") "id", "playerName", "score", "playedAt"
+      SELECT DISTINCT ON ("sessionHash", LOWER("playerName")) "id", "playerName", "score", "playedAt"
       FROM "KasGamesRound"
       WHERE "mode" = ${mode} AND "score" IS NOT NULL AND "playerName" IS NOT NULL AND "playedAt" IS NOT NULL
-      ORDER BY "sessionHash", "score" DESC, "playedAt" ASC, "id" ASC
+      ORDER BY "sessionHash", LOWER("playerName"), "score" DESC, "playedAt" ASC, "id" ASC
     ) AS best
     ORDER BY "score" DESC, "playedAt" ASC, "id" ASC
-    LIMIT 20
+    LIMIT ${LEADERBOARD_PAGE_SIZE} OFFSET ${offset}
   `;
-  const [gallery, tug] = await prisma.$transaction([top("gallery"), top("tug")]);
-  return { gallery, tug };
+  const total = rows[0]?.total ?? 0;
+  return {
+    game: mode,
+    page,
+    total,
+    firstRank: offset + 1,
+    hasMore: offset + rows.length < total,
+    entries: rows.map(({ name, score, playedAt }) => ({ name, score, playedAt })),
+  };
 }
 
 async function loadStats() {
