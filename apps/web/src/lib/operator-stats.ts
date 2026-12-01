@@ -219,11 +219,13 @@ let pageViewSyncCache: {
 } | null = null;
 
 export async function loadOperatorStatsFromAccessLogs(options?: {
+  filePrefix?: string;
+  maxFiles?: number;
   logDir?: string;
   now?: Date;
 }): Promise<OperatorStats> {
   const logDir = options?.logDir ?? process.env.OPERATOR_ACCESS_LOG_DIR ?? DEFAULT_LOG_DIR;
-  const read = await readAccessLogEntries(logDir);
+  const read = await readAccessLogEntries(logDir, options?.filePrefix, options?.maxFiles);
 
   return buildOperatorStats(read.entries, {
     filesRead: read.filesRead,
@@ -606,7 +608,7 @@ async function persistOperatorPageViews(
  * gets filled in. That is worth more here than the saved work, and the caller
  * already caches the result.
  */
-async function readAccessLogEntries(logDir: string): Promise<RawLogRead> {
+async function readAccessLogEntries(logDir: string, filePrefix = LOG_FILE_PREFIX, maxFiles = MAX_LOG_FILES): Promise<RawLogRead> {
   let names: string[];
   try {
     names = await readdir(logDir);
@@ -617,7 +619,7 @@ async function readAccessLogEntries(logDir: string): Promise<RawLogRead> {
   const files = (
     await Promise.all(
       names
-        .filter((name) => name.startsWith(LOG_FILE_PREFIX))
+        .filter((name) => name.startsWith(filePrefix))
         .map(async (name) => {
           const fullPath = path.join(logDir, name);
           try {
@@ -632,7 +634,7 @@ async function readAccessLogEntries(logDir: string): Promise<RawLogRead> {
   )
     .filter((file): file is { fullPath: string; gzipped: boolean; mtime: number } => file !== null)
     .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, MAX_LOG_FILES)
+    .slice(0, maxFiles)
     .sort((a, b) => a.mtime - b.mtime);
 
   const entries: AccessLogEntry[] = [];

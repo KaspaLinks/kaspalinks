@@ -27,6 +27,7 @@ import { buildWalletLaunchUri } from "@/lib/wallet-uri";
 
 import { GrowthPrompt } from "../../GrowthPrompt";
 import { KasAmountInput } from "../../KasAmountInput";
+import { KasGamesHint } from "../../KasGamesHint";
 import { LogoMark } from "../../LogoMark";
 import { PayShareActions } from "./PayShareActions";
 import { WalletConnectCard } from "./WalletConnectCard";
@@ -1144,6 +1145,7 @@ export function ActionPaymentFlow({
                 Send another payment
               </button>
             ) : null}
+            {action.network === "mainnet" ? <KasGamesHint /> : null}
           </section>
           {action.network === "mainnet" ? (
             <GrowthPrompt accountFree={paymentLinksAccountFree} source="pay-success" />

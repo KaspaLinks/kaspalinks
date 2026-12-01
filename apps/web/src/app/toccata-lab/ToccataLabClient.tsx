@@ -71,6 +71,7 @@ import { parseSignupSource } from "@/lib/signup-source";
 import { SESSION_EVENT } from "../BrandNav";
 import { CreatorSignInGate } from "../CreatorSignInGate";
 import { GrowthPrompt } from "../GrowthPrompt";
+import { KasGamesHint } from "../KasGamesHint";
 import { openWalletUri, telegramAuthHeaders } from "../telegram/telegram-mini-app";
 
 import {
@@ -3086,6 +3087,7 @@ export function ToccataLabClient({
                     >
                       View transaction
                     </a>
+                    <KasGamesHint />
                   </SuccessHero>
                 ) : (
                   <header className="claim-receive-head">

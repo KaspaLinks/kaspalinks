@@ -126,17 +126,54 @@ www.{$DOMAIN} {
 	}
 }
 
-# KasGames (preview): Tug of War and a Shooting Gallery where every click is a
-# real Kaspa transaction. Static files on their own origin, so the game's
-# session-wallet keys never share browser storage with the main site. While it
-# is a preview it sits behind the operator password. The files live in
-# KASGAMES_DIR outside the release directory, so a release does not wipe them.
-# Without KASGAMES_HOST set, the block answers only on kasgames.localhost.
+# KasGames: Tug of War and a Shooting Gallery where every click is a real Kaspa
+# transaction. Public static files on their own origin, so the game's
+# session-wallet keys never share browser storage with the main site. The files
+# live in KASGAMES_DIR outside the release directory, so a release does not wipe
+# them. Without KASGAMES_HOST set, the block answers only on kasgames.localhost.
 {$KASGAMES_HOST} {
+	import cloudflare_only
 	encode zstd gzip
 
-	basic_auth {
-		kaspa {$BASIC_AUTH_HASH}
+	@kasgamesOtherRequests not path / /index.html
+	log_skip @kasgamesOtherRequests
+	@kasgamesCommandLine header_regexp User-Agent "(?i)^(curl|wget)/"
+	log_skip @kasgamesCommandLine
+	log {
+		output file /data/logs/kasgames-access.log {
+			mode 0644
+			roll_at 00:00
+			roll_size 4MiB
+			roll_keep 31
+			roll_keep_for 720h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "[?].*$" ""
+				request>client_ip hash
+				request>remote_ip delete
+				request>headers>CF-Connecting-Ip delete
+				request>headers>True-Client-Ip delete
+				request>headers>X-Forwarded-For delete
+				request>headers>X-Real-Ip delete
+				request>headers>Forwarded delete
+				request>headers>Referer delete
+				request>headers>Authorization delete
+				request>headers>Proxy-Authorization delete
+				request>headers>Cookie delete
+				request>headers>X-Admin-Token delete
+				request>headers>X-Creator-Token delete
+				request>headers>X-Manage-Token delete
+				request>headers>X-Telegram-Mini-App-Init-Data delete
+				request>headers>X-Telegram-Bot-Api-Secret-Token delete
+			}
+		}
+	}
+
+	@kasgamesApi path /api/kasgames/rounds /api/kasgames/stats /api/kasgames/leaderboards
+	reverse_proxy @kasgamesApi app:3000 {
+		header_up X-Forwarded-For {client_ip}
 	}
 
 	root * /srv/kasgames
@@ -159,6 +196,6 @@ www.{$DOMAIN} {
 	# Hashed build assets never change; everything else (index.html, manifest) is revalidated.
 	@kasgamesAssets path /assets/*
 	header @kasgamesAssets Cache-Control "public, max-age=31536000, immutable"
-	@kasgamesPages not path /assets/*
+	@kasgamesPages not path /assets/* /api/kasgames/*
 	header @kasgamesPages Cache-Control "no-cache"
 }

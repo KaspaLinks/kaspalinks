@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { KASGAMES_URL } from "@/lib/kasgames";
+
 const TOKEN_STORAGE_KEY = "kaspa-actions:creator-token";
 const USERNAME_STORAGE_KEY = "kaspa-actions:creator-username";
 export const SESSION_EVENT = "kaspa-actions:session";
@@ -82,7 +84,8 @@ export function BrandNav() {
   // hamburger dropdown below.
   // Signed in: only the creator's own pages inline; public pages and sign-out
   // live in the account menu, which stays available on desktop too.
-  const inlineLinks = signedIn
+  // Games points to KasGames on its own origin, so it is a plain link.
+  const inlineLinks: { external?: boolean; href: string; label: string }[] = signedIn
     ? [
         { href: "/dashboard", label: "Dashboard" },
         { href: "/my-links", label: "My links" },
@@ -91,6 +94,7 @@ export function BrandNav() {
       ]
     : [
         { href: "/what-is-kaspa", label: "What is Kaspa?" },
+        { external: true, href: KASGAMES_URL, label: "Games" },
         { href: "/stats", label: "Stats" },
         { href: "/faq", label: "FAQ" },
         { href: "/try-it-out", label: "How it works" },
@@ -111,6 +115,13 @@ export function BrandNav() {
     <div className="brand-bar-actions">
       <nav className="brand-bar-links" aria-label="Primary">
         {inlineLinks.map((link) => {
+          if (link.external) {
+            return (
+              <a className="brand-bar-link" href={link.href} key={link.href}>
+                {link.label}
+              </a>
+            );
+          }
           const active = pathname === link.href;
           return (
             <Link
@@ -236,6 +247,14 @@ export function BrandNav() {
             >
               What is Kaspa?
             </Link>
+            <a
+              className="nav-dropdown-item"
+              href={KASGAMES_URL}
+              role="menuitem"
+              onClick={() => setOpen(false)}
+            >
+              Games
+            </a>
             <Link
               className="nav-dropdown-item"
               href="/stats"
