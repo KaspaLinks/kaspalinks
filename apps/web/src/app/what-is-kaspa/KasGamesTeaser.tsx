@@ -1,16 +1,13 @@
-import { KASGAMES_URL } from "@/lib/kasgames-preview";
+import { KASGAMES_URL } from "@/lib/kasgames";
 
 /**
- * Teaser for KasGames. Only rendered for a browser that opted into the
- * preview (see lib/kasgames-preview.ts). The page is newcomer-facing, so it
- * says up front that playing needs an own wallet and 10 KAS.
+ * Teaser for KasGames, right under the BlockDAG visualizer. The page is
+ * newcomer-facing, so it says up front that playing needs an own wallet and
+ * 10 KAS.
  */
 export function KasGamesTeaser() {
   return (
     <section className="card kasgames-teaser" id="kasgames">
-      <p className="kasgames-teaser-badge">
-        Preview · only visible to you · <a href="/api/admin/preview?kasgames=off">hide</a>
-      </p>
       <span className="label">Try it</span>
       <h2>Feel 10 blocks per second</h2>
       <p>

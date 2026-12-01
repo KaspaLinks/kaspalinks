@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import Link from "next/link";
-
-import { KASGAMES_PREVIEW_COOKIE } from "@/lib/kasgames-preview";
 
 import { BlockDagVisualizer } from "./BlockDagVisualizer";
 import { KasGamesTeaser } from "./KasGamesTeaser";
@@ -41,9 +38,7 @@ export const metadata: Metadata = {
  * from Bitcoin and Ethereum without us needing to define BlockDAG in
  * paragraph form.
  */
-export default async function WhatIsKaspaPage() {
-  // KasGames preview: only for a browser that opted in (lib/kasgames-preview.ts)
-  const showKasGames = (await cookies()).get(KASGAMES_PREVIEW_COOKIE)?.value === "1";
+export default function WhatIsKaspaPage() {
   return (
     <main className="main-wide what-is-kaspa-page">
       <section className="hero" style={{ paddingTop: 8, paddingBottom: 12 }}>
@@ -59,7 +54,7 @@ export default async function WhatIsKaspaPage() {
 
       <BlockDagVisualizer />
 
-      {showKasGames ? <KasGamesTeaser /> : null}
+      <KasGamesTeaser />
 
       <section className="why what-is-kaspa-properties">
         <h2 className="why-heading">Why it matters for Kaspa Links</h2>

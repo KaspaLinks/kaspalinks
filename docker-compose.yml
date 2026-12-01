@@ -158,7 +158,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:-}
       DOMAIN: ${DOMAIN}
-      # KasGames preview site (deploy/Caddyfile); kasgames.localhost unless set in .env
+      # KasGames site (deploy/Caddyfile); kasgames.localhost unless set in .env
       KASGAMES_HOST: ${KASGAMES_HOST:-kasgames.localhost}
     ports:
       - "80:80"

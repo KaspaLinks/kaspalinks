@@ -65,6 +65,7 @@ import { z } from "zod";
 
 import { apiError, apiJson, apiMethodNotAllowed, ErrorCodes } from "@/lib/errors";
 
+import { KASGAMES_URL } from "@/lib/kasgames";
 import { enforceRateLimit, RateBuckets } from "@/lib/rate-limit-helpers";
 import { getTelegramGiveawayCard } from "@/lib/telegram-giveaway";
 import { giveawayV6AccessFor, isGiveawayV6CreationEnabled } from "@/lib/giveaway-v6-creation";
@@ -272,6 +273,8 @@ const helpText = [
   "/stats — totals",
   "/giveaways — recent giveaways",
   "/disconnect — disconnect this chat",
+  "",
+  `For fun: KasGames, 30-second games where every click is a real Kaspa transaction (own wallet and 10 KAS needed): ${KASGAMES_URL}`,
 ].join("\n");
 
 const telegramOnlyHelpText = [
@@ -293,6 +296,8 @@ const telegramOnlyHelpText = [
   "/stop — turn off giveaway result reminders",
   "",
   "Giveaways end at 00:00, 06:00, 12:00 or 18:00 UTC, up to 24h ahead. Choose the return wallet before funding; no private key or recovery file is sent to KaspaLinks or Telegram.",
+  "",
+  `For fun: KasGames, 30-second games where every click is a real Kaspa transaction (own wallet and 10 KAS needed): ${KASGAMES_URL}`,
 ].join("\n");
 
 function isTelegramOnlyCreator(creator: { accountKind?: string }) {

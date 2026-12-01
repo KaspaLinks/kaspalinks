@@ -25,6 +25,16 @@ describe("Caddy authentication boundaries", () => {
     }
   });
 
+  it("serves KasGames publicly, only through Cloudflare and with its own hardening", () => {
+    const kasgames = caddy.slice(caddy.indexOf("{$KASGAMES_HOST} {"));
+    expect(kasgames).toContain("root * /srv/kasgames");
+    expect(kasgames).not.toContain("basic_auth");
+    expect(kasgames).toContain("import cloudflare_only");
+    expect(kasgames).toContain('X-Frame-Options "DENY"');
+    expect(kasgames).toContain('Strict-Transport-Security "max-age=31536000; includeSubDomains"');
+    expect(kasgames).toMatch(/\?Content-Security-Policy "[^"]*frame-ancestors 'none'/);
+  });
+
   it("removes every application credential header before access-log storage", () => {
     for (const header of [
       "Authorization",

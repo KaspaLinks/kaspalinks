@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { loadFeaturedGiveaway } from "@/lib/featured-giveaway";
+import { KASGAMES_URL } from "@/lib/kasgames";
 import { telegramBotUrl } from "@/lib/telegram-bot";
 
 import { HeroQuickStart } from "./HeroQuickStart";
@@ -199,6 +200,16 @@ export default async function Home() {
               <span className="home-start-cta">{tile.cta} →</span>
             </Link>
           ))}
+          {/* KasGames lives on its own origin; the tile says up front what playing needs. */}
+          <a className="home-start-tile home-start-tile-game" href={KASGAMES_URL}>
+            <strong>Feel 10 blocks per second</strong>
+            <span>Tug of War and Shooting Gallery: every click is a real Kaspa transaction.</span>
+            <span className="home-start-note">
+              Needs your own wallet and exactly 10 KAS. A full round costs about 0.5 KAS in fees,
+              the rest comes back.
+            </span>
+            <span className="home-start-cta">Play KasGames →</span>
+          </a>
         </div>
         {botUrl ? (
           <p className="home-start-telegram">

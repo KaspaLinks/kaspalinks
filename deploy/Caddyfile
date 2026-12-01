@@ -126,18 +126,14 @@ www.{$DOMAIN} {
 	}
 }
 
-# KasGames (preview): Tug of War and a Shooting Gallery where every click is a
-# real Kaspa transaction. Static files on their own origin, so the game's
-# session-wallet keys never share browser storage with the main site. While it
-# is a preview it sits behind the operator password. The files live in
-# KASGAMES_DIR outside the release directory, so a release does not wipe them.
-# Without KASGAMES_HOST set, the block answers only on kasgames.localhost.
+# KasGames: Tug of War and a Shooting Gallery where every click is a real Kaspa
+# transaction. Public static files on their own origin, so the game's
+# session-wallet keys never share browser storage with the main site. The files
+# live in KASGAMES_DIR outside the release directory, so a release does not wipe
+# them. Without KASGAMES_HOST set, the block answers only on kasgames.localhost.
 {$KASGAMES_HOST} {
+	import cloudflare_only
 	encode zstd gzip
-
-	basic_auth {
-		kaspa {$BASIC_AUTH_HASH}
-	}
 
 	root * /srv/kasgames
 	file_server

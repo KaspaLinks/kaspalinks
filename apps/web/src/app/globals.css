@@ -779,6 +779,11 @@ ul li {
   font-weight: 600;
 }
 
+.home-start-tile .home-start-note {
+  font-size: 0.8rem;
+  color: var(--fg-subtle);
+}
+
 .hero-newcomer-link {
   margin: 18px 0 0;
   font-size: 0.9rem;
@@ -8581,10 +8586,7 @@ body:has(main.deck-main) {
   color: var(--accent-bright);
 }
 
-/* Wallet recommendations card sits between the "why it matters" grid
-   and the final CTA. Plain bullet list rather than another grid keeps
-   the page from feeling like a brochure. */
-/* KasGames teaser (preview, operator only for now) */
+/* KasGames teaser on /what-is-kaspa, under the BlockDAG visualizer */
 .kasgames-teaser {
   display: flex;
   flex-direction: column;
@@ -8599,15 +8601,6 @@ body:has(main.deck-main) {
   margin: 0;
 }
 
-.kasgames-teaser-badge {
-  align-self: flex-start;
-  border: 1px dashed var(--border, currentColor);
-  border-radius: 999px;
-  font-size: 0.8rem;
-  opacity: 0.8;
-  padding: 2px 10px;
-}
-
 .kasgames-teaser-actions {
   flex-wrap: wrap;
   gap: 10px;
@@ -8617,6 +8610,17 @@ body:has(main.deck-main) {
   font-size: 0.9rem;
 }
 
+/* One quiet KasGames line under a finished payment or claim (KasGamesHint) */
+.kasgames-hint {
+  margin: 14px 0 0;
+  color: var(--fg-muted);
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+/* Wallet recommendations card sits between the "why it matters" grid
+   and the final CTA. Plain bullet list rather than another grid keeps
+   the page from feeling like a brochure. */
 .what-is-kaspa-wallet-list {
   list-style: disc;
   padding-left: 22px;
