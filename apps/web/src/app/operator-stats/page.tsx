@@ -3,8 +3,9 @@ import { prisma } from "@kaspa-actions/db";
 
 import { loadActivationFunnel } from "@/lib/activation-funnel";
 import { resolveClaimableOnChain } from "@/lib/claimable-onchain";
+import { countKasGamesSessions, loadKasGamesStats } from "@/lib/kasgames-stats";
 import type { RankedMetric } from "@/lib/operator-stats";
-import { loadPersistentOperatorStatsFromAccessLogs } from "@/lib/operator-stats";
+import { loadOperatorStatsFromAccessLogs, loadPersistentOperatorStatsFromAccessLogs } from "@/lib/operator-stats";
 import { loadTelegramBotStats, type TelegramBotStats } from "@/lib/telegram-bot-stats";
 
 import { ActivationSection } from "./ActivationSection";
@@ -254,6 +255,11 @@ async function refreshClaimableStatsSnapshot() {
 }
 
 export default async function OperatorStatsPage() {
+  const [gameTraffic, gameActivity, gameSessions] = await Promise.all([
+    loadOperatorStatsFromAccessLogs({ filePrefix: "kasgames-access", maxFiles: 32 }).catch(() => null),
+    loadKasGamesStats().catch(() => null),
+    countKasGamesSessions().catch(() => null),
+  ]);
   const stats = await loadPersistentOperatorStatsFromAccessLogs(prisma);
   // Runs after the log import so today's prompt clicks are already stored.
   const activation = await loadActivationFunnel(prisma).catch((error: unknown) => {
@@ -345,6 +351,23 @@ export default async function OperatorStatsPage() {
       <ActivationSection funnel={activation} />
 
       {telegram ? <TelegramBotSection stats={telegram} /> : null}
+
+      <section className="card">
+        <h2>KasGames</h2>
+        <div className="operator-grid">
+          <MetricCard label="Page views · last 7 days" detail="Visits with known bots and previews filtered out" value={gameTraffic?.source.filesRead ? formatNumber(gameTraffic.pageViews.last7d) : "—"} />
+          <MetricCard label="Daily visitor estimates · last 7 days" detail="Approximate visitors deduplicated by day" value={gameTraffic?.source.filesRead ? formatNumber(gameTraffic.uniqueVisitors.last7d) : "—"} />
+          <MetricCard label="Played sessions" detail="Distinct session wallets with a verified game transaction" value={gameSessions === null ? "—" : numberFormat.format(gameSessions)} />
+          <MetricCard label="Reported rounds" detail={gameActivity?.since ? `Since ${formatDateTime(gameActivity.since)}` : "Waiting for the first verified round"} value={gameActivity ? formatNumber(gameActivity.rounds) : "—"} />
+          <MetricCard label="Verified Mainnet transactions" detail="Accepted pulls and shots reported by the game" value={gameActivity ? formatNumber(gameActivity.transactions) : "—"} />
+          <MetricCard label="Miner fees from game moves" detail="On-chain fees for verified pulls and shots" value={gameActivity ? `${sompiToKas(BigInt(gameActivity.minerFeesSompi))} KAS` : "—"} />
+          <MetricCard
+            label="Average time to a block"
+            detail={gameActivity ? `${formatNumber(gameActivity.blockSamples)} browser observations` : "Browser measurements"}
+            value={gameActivity?.averageBlockMs == null ? "—" : `${formatNumber(gameActivity.averageBlockMs)} ms`}
+          />
+        </div>
+      </section>
 
       <section className="card">
         <div className="section-heading-row">

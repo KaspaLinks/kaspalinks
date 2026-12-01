@@ -503,6 +503,23 @@ model OperatorPageView {
   @@index([isBot])
 }
 
+model KasGamesRound {
+  id          String   @id
+  sessionHash String
+  mode        String
+  createdAt   DateTime @default(now())
+
+  @@index([sessionHash])
+}
+
+model KasGamesTransaction {
+  id        String   @id
+  mode      String
+  feeSompi  BigInt
+  blockMs   Int?
+  createdAt DateTime @default(now())
+}
+
 // Non-custodial claimable links (Toccata lab). Stores ONLY non-secret metadata:
 // the funding address + public keys + status, never the claim/refund private
 // codes (those stay in encrypted browser storage + share URL fragments).
