@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { prisma } from "@kaspa-actions/db";
+import { Prisma, prisma } from "@kaspa-actions/db";
 
 const KASGAMES_API = "https://api.kaspa.org";
 const TRANSACTION_LOOKBACK_MS = 48 * 60 * 60 * 1000;
@@ -17,12 +17,13 @@ const REFLEX_PENALTY_MS = 1000;
 const REFLEX_MIN_MS = 100;
 const LEADERBOARD_PAGE_SIZE = 20;
 const txId = z.string().regex(/^[a-f0-9]{64}$/);
+const gameMode = z.enum(["tug", "gallery", "reflex"]);
 const commitmentHex = /^[a-f0-9]{32}$/;
 const playerName = z.string().max(64).regex(/^[\p{L}\p{N} _.-]+$/u)
   .refine((value) => [...value].length >= 3 && [...value].length <= 16 && value === value.normalize("NFC").trim().replace(/\s+/g, " "));
 
 export const RoundReportSchema = z.object({
-  mode: z.enum(["tug", "gallery", "reflex"]),
+  mode: gameMode,
   startDaa: z.string().regex(/^[1-9][0-9]{0,17}$/),
   transactions: z.array(z.object({
     id: txId,
@@ -49,6 +50,20 @@ export const RoundReportSchema = z.object({
 
 export type RoundReport = z.infer<typeof RoundReportSchema>;
 
+const RoundRankSchema = z.object({
+  mode: gameMode,
+  roundId: txId,
+  sessionHash: txId,
+  name: playerName,
+  score: z.number().int().min(0).max(9000),
+}).strict().refine(({ mode, score }) => {
+  if (mode === "tug") return score <= 300;
+  if (mode === "reflex") return score >= REFLEX_MIN_MS && score <= REFLEX_PENALTY_MS;
+  return true;
+});
+
+type RoundRankRequest = z.infer<typeof RoundRankSchema>;
+
 const indexerReceipt = z.object({
   transaction_id: txId,
   is_accepted: z.literal(true),
@@ -64,9 +79,9 @@ const indexerReceipt = z.object({
   })]),
 });
 
-export async function readRoundReport(request: Request) {
+async function readKasGamesJson(request: Request, maxBytes: number): Promise<unknown> {
   const length = request.headers.get("content-length");
-  if ((length && Number(length) > MAX_BODY_BYTES) || !request.body) return null;
+  if ((length && Number(length) > maxBytes) || !request.body) return undefined;
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
@@ -76,18 +91,28 @@ export async function readRoundReport(request: Request) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_BODY_BYTES) {
+      if (bytes > maxBytes) {
         await reader.cancel();
-        return null;
+        return undefined;
       }
       text += decoder.decode(value, { stream: true });
     }
-    return RoundReportSchema.safeParse(JSON.parse(text + decoder.decode()));
+    return JSON.parse(text + decoder.decode());
   } catch {
-    return null;
+    return undefined;
   } finally {
     reader.releaseLock();
   }
+}
+
+export async function readRoundReport(request: Request) {
+  const body = await readKasGamesJson(request, MAX_BODY_BYTES);
+  return body === undefined ? null : RoundReportSchema.safeParse(body);
+}
+
+export async function readRoundRank(request: Request) {
+  const body = await readKasGamesJson(request, 1024);
+  return body === undefined ? null : RoundRankSchema.safeParse(body);
 }
 
 type VerifiedTransaction = {
@@ -216,18 +241,23 @@ export async function recordKasGamesRound(report: RoundReport): Promise<boolean>
 
 type LeaderboardRow = { name: string; score: number; playedAt: Date; total: number };
 
+function leaderboardBests(mode: RoundReport["mode"], direction: 1 | -1) {
+  return Prisma.sql`
+    SELECT DISTINCT ON ("sessionHash", LOWER("playerName"))
+      "id", "sessionHash", "playerName", "score", "playedAt"
+    FROM "KasGamesRound"
+    WHERE "mode" = ${mode} AND "score" IS NOT NULL AND "playerName" IS NOT NULL AND "playedAt" IS NOT NULL
+    ORDER BY "sessionHash", LOWER("playerName"), ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC
+  `;
+}
+
 export async function loadKasGamesLeaderboard(mode: RoundReport["mode"], page: number) {
   const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
   // Points and pulls rank highest first; a Reflex average ranks lowest first.
   const direction = mode === "reflex" ? -1 : 1;
   const rows = await prisma.$queryRaw<LeaderboardRow[]>`
     SELECT "playerName" AS name, "score", "playedAt", COUNT(*) OVER ()::integer AS total
-    FROM (
-      SELECT DISTINCT ON ("sessionHash", LOWER("playerName")) "id", "playerName", "score", "playedAt"
-      FROM "KasGamesRound"
-      WHERE "mode" = ${mode} AND "score" IS NOT NULL AND "playerName" IS NOT NULL AND "playedAt" IS NOT NULL
-      ORDER BY "sessionHash", LOWER("playerName"), ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC
-    ) AS best
+    FROM (${leaderboardBests(mode, direction)}) AS best
     ORDER BY ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC
     LIMIT ${LEADERBOARD_PAGE_SIZE} OFFSET ${offset}
   `;
@@ -240,6 +270,36 @@ export async function loadKasGamesLeaderboard(mode: RoundReport["mode"], page: n
     hasMore: offset + rows.length < total,
     entries: rows.map(({ name, score, playedAt }) => ({ name, score, playedAt })),
   };
+}
+
+export async function loadKasGamesRoundRank({ mode, roundId, sessionHash, name, score }: RoundRankRequest) {
+  const direction = mode === "reflex" ? -1 : 1;
+  const [rank] = await prisma.$queryRaw<{ rank: number; score: number; verified: boolean }[]>`
+    WITH best AS (${leaderboardBests(mode, direction)}), verification AS (
+      SELECT EXISTS (
+        SELECT 1 FROM "KasGamesRound"
+        WHERE "id" = ${roundId} AND "mode" = ${mode}
+          AND "sessionHash" = ${sessionHash} AND LOWER("playerName") = LOWER(${name})
+          AND "score" IS NOT NULL AND "playedAt" IS NOT NULL
+      ) AS verified
+    ), own_scores AS (
+      SELECT "id", "score", "playedAt" FROM best
+      WHERE "sessionHash" = ${sessionHash} AND LOWER("playerName") = LOWER(${name})
+      UNION ALL
+      SELECT ${roundId}::text, ${score}::integer, CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+      FROM verification WHERE NOT verified
+    ), own_best AS (
+      SELECT * FROM own_scores ORDER BY ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC LIMIT 1
+    )
+    SELECT (1 + (
+      SELECT COUNT(*) FROM best AS other
+      WHERE (other."sessionHash" <> ${sessionHash} OR LOWER(other."playerName") <> LOWER(${name}))
+        AND (-${direction}::integer * other."score", other."playedAt", other."id")
+          < (-${direction}::integer * mine."score", mine."playedAt", mine."id")
+    ))::integer AS rank, mine."score", verification.verified
+    FROM own_best AS mine CROSS JOIN verification
+  `;
+  return rank;
 }
 
 async function loadStats() {

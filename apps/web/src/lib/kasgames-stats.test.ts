@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { rankedRoundScore, readRoundReport, verifyRoundTransactions, type RoundReport } from "./kasgames-stats";
+import { rankedRoundScore, readRoundRank, readRoundReport, verifyRoundTransactions, type RoundReport } from "./kasgames-stats";
 
 const now = Date.UTC(2026, 11, 1, 8);
 const tx = { id: "ab".repeat(32), blockMs: 385 };
@@ -23,6 +23,16 @@ function request(body: unknown) {
 }
 
 describe("KasGames Mainnet reports", () => {
+  it("accepts a bounded rank lookup without a wallet address or an out-of-range score", async () => {
+    const rank = { mode: "tug", roundId: tx.id, sessionHash: "42".repeat(32), name: "Player", score: 300 };
+    expect(await readRoundRank(request(rank))).toMatchObject({ success: true });
+    expect(await readRoundRank(request({ ...rank, score: 301 }))).toMatchObject({ success: false });
+    expect(await readRoundRank(request({ ...rank, mode: "reflex", score: 240 }))).toMatchObject({ success: true });
+    expect(await readRoundRank(request({ ...rank, mode: "reflex", score: 99 }))).toMatchObject({ success: false });
+    expect(await readRoundRank(request({ ...rank, address }))).toMatchObject({ success: false });
+    expect(await readRoundRank(request({ ...rank, name: "z".repeat(2000) }))).toBeNull();
+  });
+
   it("limits the body and rejects duplicate transaction identifiers", async () => {
     expect(await readRoundReport(request(report))).toMatchObject({ success: true });
     expect(await readRoundReport(request({ ...report, transactions: [tx, tx] }))).toMatchObject({ success: false });

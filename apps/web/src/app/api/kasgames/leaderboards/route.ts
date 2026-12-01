@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { extractClientIp } from "@/lib/client-ip";
 import { apiError, ErrorCodes } from "@/lib/errors";
-import { loadKasGamesLeaderboard } from "@/lib/kasgames-stats";
+import { loadKasGamesLeaderboard, loadKasGamesRoundRank, readRoundRank } from "@/lib/kasgames-stats";
 import { enforceRateLimit, RateBuckets } from "@/lib/rate-limit-helpers";
 
 const query = z.object({
@@ -19,9 +19,22 @@ export async function GET(request: Request): Promise<Response> {
   }
   try {
     return Response.json(await loadKasGamesLeaderboard(parsed.data.game, parsed.data.page), {
-      headers: { "Cache-Control": "public, max-age=15, stale-while-revalidate=30" },
+      headers: { "Cache-Control": "public, max-age=3, must-revalidate" },
     });
   } catch {
     return apiError(ErrorCodes.SERVER_ERROR, "KasGames leaderboards are unavailable.", 503);
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const rate = enforceRateLimit(RateBuckets.KASGAMES_STATS, extractClientIp(request.headers));
+  if (!rate.allowed) return rate.response;
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  const parsed = contentType === "application/json" ? await readRoundRank(request) : null;
+  if (!parsed?.success) return apiError(ErrorCodes.INVALID_BODY, "Invalid leaderboard rank request.", 400);
+  try {
+    return Response.json(await loadKasGamesRoundRank(parsed.data), { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return apiError(ErrorCodes.SERVER_ERROR, "KasGames rank is unavailable.", 503);
   }
 }
