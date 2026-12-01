@@ -171,7 +171,7 @@ www.{$DOMAIN} {
 		}
 	}
 
-	@kasgamesApi path /api/kasgames/rounds /api/kasgames/stats
+	@kasgamesApi path /api/kasgames/rounds /api/kasgames/stats /api/kasgames/leaderboards
 	reverse_proxy @kasgamesApi app:3000 {
 		header_up X-Forwarded-For {client_ip}
 	}

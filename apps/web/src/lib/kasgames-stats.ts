@@ -6,7 +6,11 @@ const KASGAMES_API = "https://api.kaspa.org";
 const TRANSACTION_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 32 * 1024;
 const PUBLIC_STATS_TTL = 60_000;
+const MAX_RANKED_ROUND_SPAN_MS = 45_000;
 const txId = z.string().regex(/^[a-f0-9]{64}$/);
+const commitmentHex = /^[a-f0-9]{32}$/;
+const playerName = z.string().max(64).regex(/^[\p{L}\p{N} _.-]+$/u)
+  .refine((value) => [...value].length >= 3 && [...value].length <= 16 && value === value.normalize("NFC").trim().replace(/\s+/g, " "));
 
 export const RoundReportSchema = z.object({
   mode: z.enum(["tug", "gallery"]),
@@ -15,9 +19,20 @@ export const RoundReportSchema = z.object({
     id: txId,
     blockMs: z.number().int().min(0).max(120_000).nullable(),
   }).strict()).min(1).max(300),
+  ranking: z.object({
+    nonce: z.string().regex(commitmentHex),
+    name: playerName,
+    counted: z.array(z.number().int().min(0).max(299)).min(1).max(300),
+  }).strict().optional(),
 }).strict().refine(
   ({ transactions }) => new Set(transactions.map(({ id }) => id)).size === transactions.length,
   { message: "Every transaction must be unique." },
+).refine(
+  ({ transactions, ranking }) => !ranking || (
+    new Set(ranking.counted).size === ranking.counted.length &&
+    ranking.counted.every((index) => index < transactions.length)
+  ),
+  { message: "Ranked moves must identify distinct transactions from the report." },
 );
 
 export type RoundReport = z.infer<typeof RoundReportSchema>;
@@ -26,7 +41,7 @@ const indexerReceipt = z.object({
   transaction_id: txId,
   is_accepted: z.literal(true),
   accepting_block_time: z.number().int().positive(),
-  payload: z.string().regex(/^(?:[a-f0-9]{2}){12,16}$/i),
+  payload: z.string().regex(/^(?:[a-f0-9]{2}){12,49}$/i),
   inputs: z.tuple([z.object({
     previous_outpoint_address: z.string(),
     previous_outpoint_amount: z.number().int().safe().positive(),
@@ -68,13 +83,17 @@ type VerifiedTransaction = {
   mode: RoundReport["mode"];
   feeSompi: bigint;
   blockMs: number | null;
+  acceptedAt: number;
+  points: number;
 };
+
+const galleryPoints = new Set([0, 2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 30]);
 
 /** Match KasGames' tagged self-transfer and calculate its fee from the indexed amounts. */
 export function verifyRoundTransactions(report: RoundReport, payload: unknown[], now = Date.now()) {
   const requested = new Map(report.transactions.map((transaction) => [transaction.id, transaction.blockMs]));
   const transactions = new Map<string, VerifiedTransaction>();
-  const sessionHashes = new Set<string>();
+  const rounds = new Map<string, { sessionHash: string; commitment: string | null }>();
   const minTime = now - TRANSACTION_LOOKBACK_MS;
   for (const raw of payload) {
     const parsed = indexerReceipt.safeParse(raw);
@@ -83,17 +102,42 @@ export function verifyRoundTransactions(report: RoundReport, payload: unknown[],
     const id = receipt.transaction_id;
     if (!requested.has(id) || receipt.accepting_block_time < minTime || receipt.accepting_block_time > now + 60_000) continue;
     const tag = Buffer.from(receipt.payload, "hex").toString("utf8");
-    const matchesMode = report.mode === "tug" ? tag === "kasgames:tug" : /^kasgames:shot:[0-9]{2}$/.test(tag);
+    const match = /^(?:kasgames:(tug)|kasgames:shot:([0-9]{2}))(?::([a-f0-9]{32}))?$/.exec(tag);
+    if (!match || (report.mode === "tug") !== Boolean(match[1])) continue;
+    const points = match[1] ? 1 : Number(match[2]);
+    const commitment = match[3] ?? null;
+    if (commitment && report.mode === "gallery" && !galleryPoints.has(points)) continue;
     const [input] = receipt.inputs;
     const [output] = receipt.outputs;
-    if (!matchesMode || input.previous_outpoint_address !== output.script_public_key_address) continue;
+    if (input.previous_outpoint_address !== output.script_public_key_address) continue;
     const feeSompi = BigInt(input.previous_outpoint_amount) - BigInt(output.amount);
     if (feeSompi <= 0n) continue;
-    sessionHashes.add(createHash("sha256").update("kasgames:session:").update(output.script_public_key_address).digest("hex"));
-    transactions.set(id, { id, mode: report.mode, feeSompi, blockMs: requested.get(id) ?? null });
+    const sessionHash = createHash("sha256").update("kasgames:session:").update(output.script_public_key_address).digest("hex");
+    rounds.set(`${sessionHash}:${commitment ?? ""}`, { sessionHash, commitment });
+    transactions.set(id, {
+      id, mode: report.mode, feeSompi, blockMs: requested.get(id) ?? null,
+      acceptedAt: receipt.accepting_block_time, points,
+    });
   }
-  if (sessionHashes.size !== 1) return null;
-  return { sessionHash: [...sessionHashes][0]!, transactions: [...transactions.values()] };
+  if (rounds.size !== 1) return null;
+  return { ...[...rounds.values()][0]!, transactions: [...transactions.values()] };
+}
+
+export function rankedRoundScore(report: RoundReport, verified: NonNullable<ReturnType<typeof verifyRoundTransactions>>) {
+  const ranking = report.ranking;
+  if (!ranking || !verified.commitment) return null;
+  const nameCommitment = createHash("sha256")
+    .update(JSON.stringify(["KasGames leaderboard v1", report.mode, ranking.name, ranking.nonce]))
+    .digest("hex").slice(0, 32);
+  if (verified.commitment !== nameCommitment) return null;
+  const byId = new Map(verified.transactions.map((transaction) => [transaction.id, transaction]));
+  const counted = ranking.counted.map((index) => byId.get(report.transactions[index]!.id));
+  if (!counted.every((move): move is VerifiedTransaction => move !== undefined)) return null;
+  const times = counted.map((move) => move.acceptedAt);
+  const playedAt = Math.max(...times);
+  const score = counted.reduce((total, move) => total + move.points, 0);
+  if (score <= 0 || playedAt - Math.min(...times) > MAX_RANKED_ROUND_SPAN_MS) return null;
+  return { playerName: ranking.name, score, playedAt: new Date(playedAt) };
 }
 
 export async function recordKasGamesRound(report: RoundReport): Promise<boolean> {
@@ -101,7 +145,10 @@ export async function recordKasGamesRound(report: RoundReport): Promise<boolean>
   const existing = await prisma.kasGamesTransaction.findMany({ where: { id: { in: ids } }, select: { id: true } });
   const saved = new Set(existing.map(({ id }) => id));
   const pending = ids.filter((id) => !saved.has(id));
-  if (!pending.length) return true;
+  // A retry can complete a score after the ordinary statistics have already
+  // saved some or all of its moves. Read the full signed payloads in that case.
+  if (!pending.length && !report.ranking) return true;
+  const lookup = report.ranking ? ids : pending;
 
   const url = new URL("/transactions/search", process.env.KASPA_MAINNET_INDEXER_URL || KASGAMES_API);
   url.searchParams.set("acceptance", "accepted");
@@ -109,28 +156,55 @@ export async function recordKasGamesRound(report: RoundReport): Promise<boolean>
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ transactionIds: pending }),
+    body: JSON.stringify({ transactionIds: lookup }),
     signal: AbortSignal.timeout(6000),
     cache: "no-store",
   });
   if (!response.ok) throw new Error("Kaspa indexer unavailable");
   const payload: unknown = await response.json();
-  if (!Array.isArray(payload) || payload.length > pending.length) throw new Error("Unexpected indexer response");
+  if (!Array.isArray(payload) || payload.length > lookup.length) throw new Error("Unexpected indexer response");
   const verified = verifyRoundTransactions(report, payload);
   if (!verified) return false;
 
+  const id = createHash("sha256")
+    .update(`${verified.sessionHash}:${verified.commitment ?? report.startDaa}:${report.mode}`)
+    .digest("hex");
+  const ranked = rankedRoundScore(report, verified);
   await prisma.$transaction(async (db) => {
-    const saved = await db.kasGamesTransaction.createMany({ data: verified.transactions, skipDuplicates: true });
-    if (!saved.count) return;
-    const id = createHash("sha256")
-      .update(`${verified.sessionHash}:${report.startDaa}:${report.mode}`)
-      .digest("hex");
+    const saved = await db.kasGamesTransaction.createMany({
+      data: verified.transactions.map(({ id, mode, feeSompi, blockMs }) => ({ id, mode, feeSompi, blockMs })),
+      skipDuplicates: true,
+    });
+    if (!saved.count && !ranked) return;
     await db.kasGamesRound.createMany({
       data: { id, sessionHash: verified.sessionHash, mode: report.mode },
       skipDuplicates: true,
     });
+    if (ranked) {
+      await db.kasGamesRound.updateMany({ where: { id, score: null }, data: ranked });
+    }
   });
-  return verified.transactions.length === pending.length;
+  const found = new Set(verified.transactions.map((transaction) => transaction.id));
+  return pending.every((id) => found.has(id)) &&
+    (!report.ranking || report.ranking.counted.every((index) => found.has(ids[index]!)));
+}
+
+type LeaderboardEntry = { name: string; score: number; playedAt: Date };
+
+export async function loadKasGamesLeaderboards() {
+  const top = (mode: RoundReport["mode"]) => prisma.$queryRaw<LeaderboardEntry[]>`
+    SELECT "playerName" AS name, "score", "playedAt"
+    FROM (
+      SELECT DISTINCT ON ("sessionHash") "id", "playerName", "score", "playedAt"
+      FROM "KasGamesRound"
+      WHERE "mode" = ${mode} AND "score" IS NOT NULL AND "playerName" IS NOT NULL AND "playedAt" IS NOT NULL
+      ORDER BY "sessionHash", "score" DESC, "playedAt" ASC, "id" ASC
+    ) AS best
+    ORDER BY "score" DESC, "playedAt" ASC, "id" ASC
+    LIMIT 20
+  `;
+  const [gallery, tug] = await prisma.$transaction([top("gallery"), top("tug")]);
+  return { gallery, tug };
 }
 
 async function loadStats() {

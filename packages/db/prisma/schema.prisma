@@ -508,8 +508,12 @@ model KasGamesRound {
   sessionHash String
   mode        String
   createdAt   DateTime @default(now())
+  playerName  String?
+  score       Int?
+  playedAt    DateTime?
 
   @@index([sessionHash])
+  @@index([mode, sessionHash, score(sort: Desc), playedAt])
 }
 
 model KasGamesTransaction {
