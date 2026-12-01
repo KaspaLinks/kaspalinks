@@ -12,8 +12,9 @@ export function KasGamesTeaser() {
       <h2>Feel 10 blocks per second</h2>
       <p>
         KasGames turns Kaspa’s speed into a game. In the Shooting Gallery every click is a shot, in
-        Tug of War every press is a pull, and each one is a real transaction that is in a block in
-        under a second. After the round you see every single one, linked to the explorer.
+        Tug of War every press is a pull, in Reflex every tap races your reaction against the next
+        block, and each one is a real transaction that is in a block in under a second. After the
+        round you see every single one, linked to the explorer.
       </p>
       <div className="row kasgames-teaser-actions">
         <a className="btn btn-primary" href={KASGAMES_URL} rel="noopener" target="_blank">

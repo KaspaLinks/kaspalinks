@@ -7,6 +7,14 @@ const TRANSACTION_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 32 * 1024;
 const PUBLIC_STATS_TTL = 60_000;
 const MAX_RANKED_ROUND_SPAN_MS = 45_000;
+// Reflex: ten tries with a random wait, the signal and a pause each, so a round
+// takes up to about 75 s, longer while the tab is in the background.
+const MAX_REFLEX_ROUND_SPAN_MS = 150_000;
+const REFLEX_TRIES = 10;
+/** A try without an accepted tap (false start, miss) counts this much, like in the game. */
+const REFLEX_PENALTY_MS = 1000;
+/** Faster than this is a guess, the game never sends it. */
+const REFLEX_MIN_MS = 100;
 const LEADERBOARD_PAGE_SIZE = 20;
 const txId = z.string().regex(/^[a-f0-9]{64}$/);
 const commitmentHex = /^[a-f0-9]{32}$/;
@@ -14,7 +22,7 @@ const playerName = z.string().max(64).regex(/^[\p{L}\p{N} _.-]+$/u)
   .refine((value) => [...value].length >= 3 && [...value].length <= 16 && value === value.normalize("NFC").trim().replace(/\s+/g, " "));
 
 export const RoundReportSchema = z.object({
-  mode: z.enum(["tug", "gallery"]),
+  mode: z.enum(["tug", "gallery", "reflex"]),
   startDaa: z.string().regex(/^[1-9][0-9]{0,17}$/),
   transactions: z.array(z.object({
     id: txId,
@@ -28,6 +36,9 @@ export const RoundReportSchema = z.object({
 }).strict().refine(
   ({ transactions }) => new Set(transactions.map(({ id }) => id)).size === transactions.length,
   { message: "Every transaction must be unique." },
+).refine(
+  ({ mode, transactions }) => mode !== "reflex" || transactions.length <= REFLEX_TRIES,
+  { message: "A Reflex round has at most ten taps." },
 ).refine(
   ({ transactions, ranking }) => !ranking || (
     new Set(ranking.counted).size === ranking.counted.length &&
@@ -89,6 +100,7 @@ type VerifiedTransaction = {
 };
 
 const galleryPoints = new Set([0, 2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 30]);
+const tagPattern = /^kasgames:(?:(tug)|shot:([0-9]{2})|rx:([0-9]{3}))(?::([a-f0-9]{32}))?$/;
 
 /** Match KasGames' tagged self-transfer and calculate its fee from the indexed amounts. */
 export function verifyRoundTransactions(report: RoundReport, payload: unknown[], now = Date.now()) {
@@ -103,11 +115,15 @@ export function verifyRoundTransactions(report: RoundReport, payload: unknown[],
     const id = receipt.transaction_id;
     if (!requested.has(id) || receipt.accepting_block_time < minTime || receipt.accepting_block_time > now + 60_000) continue;
     const tag = Buffer.from(receipt.payload, "hex").toString("utf8");
-    const match = /^(?:kasgames:(tug)|kasgames:shot:([0-9]{2}))(?::([a-f0-9]{32}))?$/.exec(tag);
-    if (!match || (report.mode === "tug") !== Boolean(match[1])) continue;
-    const points = match[1] ? 1 : Number(match[2]);
-    const commitment = match[3] ?? null;
+    const match = tagPattern.exec(tag);
+    if (!match) continue;
+    const tagMode = match[1] ? "tug" : match[2] !== undefined ? "gallery" : "reflex";
+    if (tagMode !== report.mode) continue;
+    // Tug of War: one per pull; Shooting Gallery: the shot's points; Reflex: the reaction in ms
+    const points = match[1] ? 1 : Number(match[2] ?? match[3]);
+    const commitment = match[4] ?? null;
     if (commitment && report.mode === "gallery" && !galleryPoints.has(points)) continue;
+    if (commitment && report.mode === "reflex" && (points < REFLEX_MIN_MS || points >= REFLEX_PENALTY_MS)) continue;
     const [input] = receipt.inputs;
     const [output] = receipt.outputs;
     if (input.previous_outpoint_address !== output.script_public_key_address) continue;
@@ -137,9 +153,16 @@ export function rankedRoundScore(report: RoundReport, verified: NonNullable<Retu
   const times = (counted.length ? counted : verified.transactions).map((move) => move.acceptedAt);
   if (!times.length) return null;
   const playedAt = Math.max(...times);
-  const score = counted.reduce((total, move) => total + move.points, 0);
+  const sum = counted.reduce((total, move) => total + move.points, 0);
+  if (report.mode === "reflex") {
+    // The game's average: every try without an accepted tap counts the penalty. Lower is better.
+    if (!counted.length || counted.length > REFLEX_TRIES) return null;
+    if (playedAt - Math.min(...times) > MAX_REFLEX_ROUND_SPAN_MS) return null;
+    const score = Math.round((sum + (REFLEX_TRIES - counted.length) * REFLEX_PENALTY_MS) / REFLEX_TRIES);
+    return { playerName: ranking.name, score, playedAt: new Date(playedAt) };
+  }
   if (playedAt - Math.min(...times) > MAX_RANKED_ROUND_SPAN_MS) return null;
-  return { playerName: ranking.name, score, playedAt: new Date(playedAt) };
+  return { playerName: ranking.name, score: sum, playedAt: new Date(playedAt) };
 }
 
 export async function recordKasGamesRound(report: RoundReport): Promise<boolean> {
@@ -195,15 +218,17 @@ type LeaderboardRow = { name: string; score: number; playedAt: Date; total: numb
 
 export async function loadKasGamesLeaderboard(mode: RoundReport["mode"], page: number) {
   const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
+  // Points and pulls rank highest first; a Reflex average ranks lowest first.
+  const direction = mode === "reflex" ? -1 : 1;
   const rows = await prisma.$queryRaw<LeaderboardRow[]>`
     SELECT "playerName" AS name, "score", "playedAt", COUNT(*) OVER ()::integer AS total
     FROM (
       SELECT DISTINCT ON ("sessionHash", LOWER("playerName")) "id", "playerName", "score", "playedAt"
       FROM "KasGamesRound"
       WHERE "mode" = ${mode} AND "score" IS NOT NULL AND "playerName" IS NOT NULL AND "playedAt" IS NOT NULL
-      ORDER BY "sessionHash", LOWER("playerName"), "score" DESC, "playedAt" ASC, "id" ASC
+      ORDER BY "sessionHash", LOWER("playerName"), ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC
     ) AS best
-    ORDER BY "score" DESC, "playedAt" ASC, "id" ASC
+    ORDER BY ${direction}::integer * "score" DESC, "playedAt" ASC, "id" ASC
     LIMIT ${LEADERBOARD_PAGE_SIZE} OFFSET ${offset}
   `;
   const total = rows[0]?.total ?? 0;

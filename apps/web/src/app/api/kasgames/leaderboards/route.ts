@@ -5,7 +5,7 @@ import { loadKasGamesLeaderboard } from "@/lib/kasgames-stats";
 import { enforceRateLimit, RateBuckets } from "@/lib/rate-limit-helpers";
 
 const query = z.object({
-  game: z.enum(["gallery", "tug"]).default("gallery"),
+  game: z.enum(["gallery", "tug", "reflex"]).default("gallery"),
   page: z.string().regex(/^[1-9][0-9]{0,8}$/).default("1").transform(Number),
 }).strict();
 

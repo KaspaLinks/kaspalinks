@@ -203,7 +203,7 @@ export default async function Home() {
           {/* KasGames lives on its own origin; the tile says up front what playing needs. */}
           <a className="home-start-tile home-start-tile-game" href={KASGAMES_URL}>
             <strong>Feel 10 blocks per second</strong>
-            <span>Tug of War and Shooting Gallery: every click is a real Kaspa transaction.</span>
+            <span>Tug of War, Shooting Gallery and Reflex: every click is a real Kaspa transaction.</span>
             <span className="home-start-note">
               Needs your own wallet and exactly 10 KAS. A full round costs about 0.5 KAS in fees,
               the rest comes back.

@@ -1,5 +1,5 @@
 /**
- * KasGames: Tug of War and a Shooting Gallery where every click is a real
+ * KasGames: Tug of War, a Shooting Gallery and Reflex, where every click is a real
  * Kaspa transaction (mainnet, exactly 10 KAS per session, the rest comes back).
  *
  * The game runs on its own origin, kasgames.kaspalinks.com, so its

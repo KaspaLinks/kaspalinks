@@ -69,6 +69,40 @@ describe("KasGames Mainnet reports", () => {
     }
   });
 
+  it("ranks Reflex by the average reaction with the game's penalties", () => {
+    const name = "Quick";
+    const nonce = "42".repeat(16);
+    const commitment = createHash("sha256")
+      .update(JSON.stringify(["KasGames leaderboard v1", "reflex", name, nonce])).digest("hex").slice(0, 32);
+    const reactions = [243, 198, 310, 275, 260, 222, 301, 288];
+    const taps = reactions.map((_, index) => ({ id: index.toString(16).padStart(2, "0").repeat(32), blockMs: 600 }));
+    const receipts = reactions.map((ms, index) => ({
+      ...receipt,
+      transaction_id: taps[index]!.id,
+      accepting_block_time: now - 60_000 + index * 7_000,
+      payload: Buffer.from(`kasgames:rx:${ms}:${commitment}`).toString("hex"),
+    }));
+    const ranked: RoundReport = { mode: "reflex", startDaa: "607010013", transactions: taps, ranking: { name, nonce, counted: taps.map((_, index) => index) } };
+    const verified = verifyRoundTransactions(ranked, receipts, now);
+    expect(verified?.transactions.map(({ points }) => points)).toEqual(reactions);
+    // Eight taps plus two tries without a tap at 1,000 ms each
+    const expected = Math.round((reactions.reduce((a, b) => a + b, 0) + 2 * 1000) / 10);
+    expect(rankedRoundScore(ranked, verified!)).toEqual({ playerName: name, score: expected, playedAt: new Date(receipts.at(-1)!.accepting_block_time) });
+    // Reflex taps do not count for another game, and guesses under 100 ms are not real taps
+    expect(verifyRoundTransactions({ ...ranked, mode: "tug" }, receipts, now)).toBeNull();
+    const guess = { ...receipts[0]!, payload: Buffer.from(`kasgames:rx:042:${commitment}`).toString("hex") };
+    expect(verifyRoundTransactions({ ...ranked, transactions: [taps[0]!], ranking: { name, nonce, counted: [0] } }, [guess], now)).toBeNull();
+    // A Reflex round may take longer than the 30-second games, but not forever
+    const slow = receipts.map((r, index) => ({ ...r, accepting_block_time: now - 200_000 + index * 25_000 }));
+    expect(rankedRoundScore(ranked, verifyRoundTransactions(ranked, slow, now)!)).toBeNull();
+  });
+
+  it("accepts at most ten Reflex taps per report", async () => {
+    const taps = Array.from({ length: 11 }, (_, index) => ({ id: index.toString(16).padStart(2, "0").repeat(32), blockMs: null }));
+    expect(await readRoundReport(request({ mode: "reflex", startDaa: "1", transactions: taps.slice(0, 10) }))).toMatchObject({ success: true });
+    expect(await readRoundReport(request({ mode: "reflex", startDaa: "1", transactions: taps }))).toMatchObject({ success: false });
+  });
+
   it("rejects repeated or missing moves in a ranking claim", async () => {
     const ranking = { nonce: "42".repeat(16), name: "Player", counted: [0, 0] };
     expect(await readRoundReport(request({ ...report, ranking }))).toMatchObject({ success: false });
