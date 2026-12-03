@@ -143,6 +143,7 @@ export default function RootLayout({
             <Link href="/roadmap">Roadmap</Link>
             <Link href="/deck">Pitch</Link>
             <Link href="/privacy">Privacy</Link>
+            <Link href="/impressum">Legal Notice</Link>
             <a href={X_PROFILE_URL} rel="noreferrer" target="_blank">
               X
             </a>

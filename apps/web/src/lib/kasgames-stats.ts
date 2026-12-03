@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Prisma, prisma } from "@kaspa-actions/db";
+import { readBlockHuntShot, type BlockHuntAudit } from "./kasgames-block-hunt-audit";
 
-const KASGAMES_API = "https://api.kaspa.org";
+export function kasGamesIndexerUrl() {
+  return process.env.KASPA_MAINNET_INDEXER_URL || "https://api.kaspa.org";
+}
 const TRANSACTION_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 32 * 1024;
 const PUBLIC_STATS_TTL = 60_000;
@@ -17,7 +20,9 @@ const REFLEX_PENALTY_MS = 1000;
 const REFLEX_MIN_MS = 100;
 const LEADERBOARD_PAGE_SIZE = 20;
 const txId = z.string().regex(/^[a-f0-9]{64}$/);
-const gameMode = z.enum(["tug", "gallery", "reflex"]);
+const gameMode = z.enum(["tug", "gallery", "reflex", "blockhunt"]);
+/** Block Hunt (ADR 0042 of KasGames): a block 1 point, a block that carries an own hit 3, a golden block (hash starts with 00) 10 */
+const BLOCKHUNT_POINTS = { block: 1, own: 3, golden: 10 } as const;
 const commitmentHex = /^[a-f0-9]{32}$/;
 const playerName = z.string().max(64).regex(/^[\p{L}\p{N} _.-]+$/u)
   .refine((value) => [...value].length >= 3 && [...value].length <= 16 && value === value.normalize("NFC").trim().replace(/\s+/g, " "));
@@ -59,6 +64,7 @@ const RoundRankSchema = z.object({
 }).strict().refine(({ mode, score }) => {
   if (mode === "tug") return score <= 300;
   if (mode === "reflex") return score >= REFLEX_MIN_MS && score <= REFLEX_PENALTY_MS;
+  if (mode === "blockhunt") return score <= 300 * BLOCKHUNT_POINTS.golden;
   return true;
 });
 
@@ -122,10 +128,22 @@ type VerifiedTransaction = {
   blockMs: number | null;
   acceptedAt: number;
   points: number;
+  blockHunt?: ReturnType<typeof readBlockHuntShot>;
 };
 
 const galleryPoints = new Set([0, 2, 4, 6, 8, 10, 12, 16, 18, 20, 24, 30]);
-const tagPattern = /^kasgames:(?:(tug)|shot:([0-9]{2})|rx:([0-9]{3}))(?::([a-f0-9]{32}))?$/;
+const tagPattern = /^kasgames:(?:(tug)|shot:([0-9]{2})|rx:([0-9]{3})|(bh|bo):([0-9a-f]{4}|miss))(?::([a-f0-9]{32}))?$/;
+
+/**
+ * Points of a Block Hunt shot from its tag: `bh:miss` 0, a hash prefix starting with 00 (golden) 10,
+ * `bo:` (a block that carries one of the player's own hits) 3, any other `bh:` 1. Like the Shooting
+ * Gallery's points, the hit itself is what the browser saw; the tag names the block it hit.
+ */
+export function blockHuntPoints(kind: "bh" | "bo", target: string): number | null {
+  if (target === "miss") return kind === "bh" ? 0 : null;
+  if (target.startsWith("00")) return BLOCKHUNT_POINTS.golden;
+  return kind === "bo" ? BLOCKHUNT_POINTS.own : BLOCKHUNT_POINTS.block;
+}
 
 /** Match KasGames' tagged self-transfer and calculate its fee from the indexed amounts. */
 export function verifyRoundTransactions(report: RoundReport, payload: unknown[], now = Date.now()) {
@@ -142,11 +160,13 @@ export function verifyRoundTransactions(report: RoundReport, payload: unknown[],
     const tag = Buffer.from(receipt.payload, "hex").toString("utf8");
     const match = tagPattern.exec(tag);
     if (!match) continue;
-    const tagMode = match[1] ? "tug" : match[2] !== undefined ? "gallery" : "reflex";
+    const tagMode = match[1] ? "tug" : match[2] !== undefined ? "gallery" : match[3] !== undefined ? "reflex" : "blockhunt";
     if (tagMode !== report.mode) continue;
-    // Tug of War: one per pull; Shooting Gallery: the shot's points; Reflex: the reaction in ms
-    const points = match[1] ? 1 : Number(match[2] ?? match[3]);
-    const commitment = match[4] ?? null;
+    // Tug of War: one per pull; Shooting Gallery: the shot's points; Reflex: the reaction in ms;
+    // Block Hunt: points from the hit block's tag
+    const points = match[1] ? 1 : match[4] ? blockHuntPoints(match[4] as "bh" | "bo", match[5]!) : Number(match[2] ?? match[3]);
+    if (points === null) continue;
+    const commitment = match[6] ?? null;
     if (commitment && report.mode === "gallery" && !galleryPoints.has(points)) continue;
     if (commitment && report.mode === "reflex" && (points < REFLEX_MIN_MS || points >= REFLEX_PENALTY_MS)) continue;
     const [input] = receipt.inputs;
@@ -159,6 +179,7 @@ export function verifyRoundTransactions(report: RoundReport, payload: unknown[],
     transactions.set(id, {
       id, mode: report.mode, feeSompi, blockMs: requested.get(id) ?? null,
       acceptedAt: receipt.accepting_block_time, points,
+      ...(tagMode === "blockhunt" ? { blockHunt: readBlockHuntShot(raw, match[5]!) } : {}),
     });
   }
   if (rounds.size !== 1) return null;
@@ -190,17 +211,17 @@ export function rankedRoundScore(report: RoundReport, verified: NonNullable<Retu
   return { playerName: ranking.name, score: sum, playedAt: new Date(playedAt) };
 }
 
-export async function recordKasGamesRound(report: RoundReport): Promise<boolean> {
+export async function recordKasGamesRound(report: RoundReport): Promise<{ complete: boolean; audit?: BlockHuntAudit }> {
   const ids = report.transactions.map(({ id }) => id);
   const existing = await prisma.kasGamesTransaction.findMany({ where: { id: { in: ids } }, select: { id: true } });
   const saved = new Set(existing.map(({ id }) => id));
   const pending = ids.filter((id) => !saved.has(id));
   // A retry can complete a score after the ordinary statistics have already
   // saved some or all of its moves. Read the full signed payloads in that case.
-  if (!pending.length && !report.ranking) return true;
+  if (!pending.length && !report.ranking) return { complete: true };
   const lookup = report.ranking ? ids : pending;
 
-  const url = new URL("/transactions/search", process.env.KASPA_MAINNET_INDEXER_URL || KASGAMES_API);
+  const url = new URL("/transactions/search", kasGamesIndexerUrl());
   url.searchParams.set("acceptance", "accepted");
   url.searchParams.set("resolve_previous_outpoints", "light");
   const response = await fetch(url, {
@@ -214,29 +235,37 @@ export async function recordKasGamesRound(report: RoundReport): Promise<boolean>
   const payload: unknown = await response.json();
   if (!Array.isArray(payload) || payload.length > lookup.length) throw new Error("Unexpected indexer response");
   const verified = verifyRoundTransactions(report, payload);
-  if (!verified) return false;
+  if (!verified) return { complete: false };
 
   const id = createHash("sha256")
     .update(`${verified.sessionHash}:${verified.commitment ?? report.startDaa}:${report.mode}`)
     .digest("hex");
   const ranked = rankedRoundScore(report, verified);
-  await prisma.$transaction(async (db) => {
+  const rankedFirstTime = await prisma.$transaction(async (db) => {
     const saved = await db.kasGamesTransaction.createMany({
       data: verified.transactions.map(({ id, mode, feeSompi, blockMs }) => ({ id, mode, feeSompi, blockMs })),
       skipDuplicates: true,
     });
-    if (!saved.count && !ranked) return;
+    if (!saved.count && !ranked) return false;
     await db.kasGamesRound.createMany({
       data: { id, sessionHash: verified.sessionHash, mode: report.mode },
       skipDuplicates: true,
     });
     if (ranked) {
-      await db.kasGamesRound.updateMany({ where: { id, score: null }, data: ranked });
+      const updated = await db.kasGamesRound.updateMany({ where: { id, score: null }, data: ranked });
+      return updated.count === 1;
     }
+    return false;
   });
   const found = new Set(verified.transactions.map((transaction) => transaction.id));
-  return pending.every((id) => found.has(id)) &&
+  const complete = pending.every((id) => found.has(id)) &&
     (!report.ranking || report.ranking.counted.every((index) => found.has(ids[index]!)));
+  if (report.mode !== "blockhunt" || !rankedFirstTime || !ranked || !report.ranking) return { complete };
+
+  const counted = new Set(report.ranking.counted.map((index) => ids[index]));
+  const shots = verified.transactions.flatMap(({ id, points, blockHunt }) => blockHunt ? [{ id, points, ...blockHunt }] : []);
+  const bonuses = shots.filter(({ id, points }) => points > BLOCKHUNT_POINTS.block && counted.has(id));
+  return bonuses.length ? { complete, audit: { shots, bonuses, officialScore: ranked.score } } : { complete };
 }
 
 type LeaderboardRow = { name: string; score: number; playedAt: Date; total: number };

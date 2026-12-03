@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { rankedRoundScore, readRoundRank, readRoundReport, verifyRoundTransactions, type RoundReport } from "./kasgames-stats";
+import { blockHuntPoints, rankedRoundScore, readRoundRank, readRoundReport, verifyRoundTransactions, type RoundReport } from "./kasgames-stats";
 
 const now = Date.UTC(2026, 11, 1, 8);
 const tx = { id: "ab".repeat(32), blockMs: 385 };
@@ -77,6 +77,36 @@ describe("KasGames Mainnet reports", () => {
       expect(rankedRoundScore(ranked, { ...verified!, commitment: null })).toBeNull();
       expect(rankedRoundScore({ ...ranked, ranking: { name, nonce, counted: [] } }, verified!)).toMatchObject({ score: 0 });
     }
+  });
+
+  it("scores Block Hunt shots from the tag of the block they hit", () => {
+    expect(blockHuntPoints("bh", "a3f9")).toBe(1);
+    expect(blockHuntPoints("bo", "2ca8")).toBe(3);
+    expect(blockHuntPoints("bh", "00c4")).toBe(10);
+    expect(blockHuntPoints("bo", "00c4")).toBe(10);
+    expect(blockHuntPoints("bh", "miss")).toBe(0);
+    expect(blockHuntPoints("bo", "miss")).toBeNull();
+
+    const name = "Hunter";
+    const nonce = "42".repeat(16);
+    const commitment = createHash("sha256")
+      .update(JSON.stringify(["KasGames leaderboard v1", "blockhunt", name, nonce])).digest("hex").slice(0, 32);
+    const tags = ["bh:a3f9", "bo:2ca8", "bh:00c4", "bh:miss"];
+    const shots = tags.map((_, index) => ({ id: (index + 20).toString(16).padStart(2, "0").repeat(32), blockMs: 500 }));
+    const receipts = tags.map((tag, index) => ({
+      ...receipt,
+      transaction_id: shots[index]!.id,
+      accepting_block_time: now - 20_000 + index * 2_000,
+      payload: Buffer.from(`kasgames:${tag}:${commitment}`).toString("hex"),
+    }));
+    const ranked: RoundReport = { mode: "blockhunt", startDaa: "607010013", transactions: shots, ranking: { name, nonce, counted: [0, 1, 2, 3] } };
+    const verified = verifyRoundTransactions(ranked, receipts, now);
+    expect(verified?.transactions.map(({ points }) => points)).toEqual([1, 3, 10, 0]);
+    expect(rankedRoundScore(ranked, verified!)).toEqual({ playerName: name, score: 14, playedAt: new Date(receipts.at(-1)!.accepting_block_time) });
+    // Block Hunt shots do not count for another game, and an own miss is not a valid tag
+    expect(verifyRoundTransactions({ ...ranked, mode: "gallery" }, receipts, now)).toBeNull();
+    const ownMiss = { ...receipts[0]!, payload: Buffer.from(`kasgames:bo:miss:${commitment}`).toString("hex") };
+    expect(verifyRoundTransactions({ ...ranked, transactions: [shots[0]!], ranking: { name, nonce, counted: [0] } }, [ownMiss], now)).toBeNull();
   });
 
   it("ranks Reflex by the average reaction with the game's penalties", () => {
